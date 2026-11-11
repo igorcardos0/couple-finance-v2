@@ -39,7 +39,8 @@ export function formatBRL(cents: Cents, options: { signDisplay?: SignDisplay } =
 }
 
 // Sinal (- ou U+2212) antes ou depois de "R$", milhar com "." em grupos de 3, decimal com ",".
-const BRL_PATTERN = /^\s*([-−])?\s*(?:R\$)?\s*([-−])?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?\s*$/;
+const BRL_PATTERN =
+  /^\s*([-−])?\s*(?:R\$)?\s*([-−])?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?\s*$/;
 
 /**
  * Lê um valor em reais no formato brasileiro e devolve centavos.
