@@ -577,7 +577,7 @@ Cada tela traz: **objetivo · componentes · estados específicos** (além do pa
   - campo de valor grande com teclado numérico do sistema, digitado como calculadora (2-3-9-0 → R$ 23,90);
   - grade de categorias (recentes primeiro);
   - conta (padrão: a última usada);
-  - **titular visível em chips** (Igor | Agatha). Padrão: o último titular usado naquela conta; na primeira vez, quem está lançando;
+  - "quem gastou" (Casal | Igor | Agatha): só aparece com a configuração "Registrar quem gastou" ligada; o padrão é **Casal**;
   - data (chips Hoje e Ontem, e calendário);
   - "Mais detalhes": descrição, casa/pessoal, observação, **parcelado** (só em cartão; 2 a 24×; informar o total ou o valor da parcela, com prévia "10× de R$ 120,00"). Para carnê ou boleto parcelado fora do cartão, o app sugere criar uma recorrência;
   - botões "Salvar" e "Salvar e lançar outro".
@@ -715,7 +715,7 @@ Cada tela traz: **objetivo · componentes · estados específicos** (além do pa
 **T51 · Contas e cartões (`/mais/contas`)** · MVP (Fase 3)
 - **Lista** agrupada por titular, com o saldo de cada conta e o total.
 - **Detalhe (T51a):** saldo, gráfico de saldo de 90 dias, transações, "Conferir saldo" (informar o saldo do banco → diferença → criar ajuste), última importação.
-- **Formulário (T51b):** tipo, banco, titular, nome, saldo inicial com data, cor; cartão: limite, fechamento, vencimento, finais e quem usa cada um, conta que costuma pagar a fatura.
+- **Formulário (T51b):** tipo, banco, titular (Igor, Agatha ou Conjunta), nome, saldo inicial com data, cor; cartão: limite, fechamento, vencimento, finais e quem usa cada um, conta que costuma pagar a fatura.
 - **Estados:** vazio → atalhos para os 4 bancos; conta arquivada (oculta, com "mostrar arquivadas").
 
 **T52 · Faturas do cartão (`/mais/contas/[id]/faturas`)** · MVP (Fase 6)
@@ -905,7 +905,7 @@ Campos: id, workspace_id NULL, code UNIQUE (`nubank`, `inter`, `c6`, `picpay`…
 | id | uuid PK | UNIQUE (id, workspace_id) para as FKs compostas |
 | workspace_id | uuid FK | |
 | institution_id | uuid FK NULL | NULL para Dinheiro |
-| holder_member_id | uuid FK → members | **titular** |
+| holder_member_id | uuid FK NULL → members | **titular** no banco. **NULL = conta conjunta** (no nome dos dois). Só registra em nome de quem a conta está; o dinheiro é sempre do casal |
 | name | text | "Inter Igor", "Nubank Agatha – Cartão"; UNIQUE (workspace_id, name) |
 | type | account_type | |
 | initial_balance_cents | bigint | padrão 0; saldo **no início** do dia abaixo |
@@ -999,7 +999,7 @@ Campos: id, workspace_id, account_id, as_of_date, balance_cents (do banco, ao fi
 | category_source | category_source NULL | |
 | rule_id | uuid FK NULL | regra que classificou |
 | suggestions | jsonb NULL | até 3 `{category_id, source, confidence, reason}` pendentes |
-| member_id | uuid FK NULL → members | **quem gastou.** Ordem do padrão: (1) escolha explícita ou regra; (2) na importação, o dono do final do cartão; (3) no lançamento manual, o último titular usado naquela conta, senão quem está lançando; (4) o titular da conta |
+| member_id | uuid FK NULL → members | **quem gastou — opcional.** **NULL = "Casal"** (padrão). Só é preenchido por escolha explícita, por regra, ou, na importação, pelo dono do final do cartão quando `card_numbers` estiver configurado. Na interface o campo fica escondido, a menos que a configuração "Registrar quem gastou" esteja ligada (decisão do usuário, 11.10) |
 | scope | spend_scope | padrão: o `default_scope` da categoria, senão `household` |
 | notes | text NULL | observação |
 | transfer_peer_id | uuid FK NULL UNIQUE → transactions | a outra perna da transferência |
@@ -2358,13 +2358,10 @@ Qual (sub)domínio? Qual o provedor e a configuração do VPS (CPU, RAM, sistema
 - Se ela mesma for importar todo mês, o login dela e o "compartilhar direto do app do banco" (F38) passam a ser MVP.
 - **Proposta:** o comando `user:create --member Agatha` já está na Fase 1 (ela recebe uma senha temporária com troca obrigatória); se ela for importar, o F38 sobe para a Fase 7. O convite por link fica na v1.1.
 
-**11.10 Titular × casa/pessoal.**
-- **Proposta:** o "titular" de uma transação é **quem gastou**.
-  - Na importação, o padrão é o dono do final do cartão; senão, o titular da conta.
-  - No lançamento manual, o padrão é o último titular usado naquela conta; na primeira vez, quem está lançando.
-  - "Casa/pessoal" é outra marcação, e o filtro "Casal" mostra tudo.
-  
-  Está de acordo?
+**11.10 Titular × casa/pessoal.** ✅ **Decidido (11/11/2026):** as contas e o dinheiro são do casal.
+- Conta pode ser **Conjunta** (titular vazio); o titular só registra em nome de quem a conta está no banco.
+- "Quem gastou" é **opcional e escondido por padrão** (tudo é "Casal"). Liga em Configurações › "Registrar quem gastou".
+- "Casa/pessoal" continua disponível como marcação opcional. A visão padrão é sempre "Casal", com tudo junto.
 
 **11.11 Renda.**
 - O salário cai em dia fixo ou no N-ésimo dia útil? Em qual conta?
@@ -2510,7 +2507,7 @@ Cada requisito das seções 3 e 4 do pedido, com onde ele vive no modelo de dado
 | Termo | Significado no app |
 |---|---|
 | **Workspace** | o "espaço" financeiro do casal; todos os dados pertencem a ele |
-| **Membro / titular** | pessoa do casal (Igor, Agatha); pode ou não ter login |
+| **Membro / titular** | pessoa do casal (Igor, Agatha); pode ou não ter login. "Titular" de uma conta só diz em nome de quem ela está no banco (ou "Conjunta"); o dinheiro é do casal |
 | **Usuário** | quem tem login (e-mail e senha) |
 | **Conta** | qualquer lugar onde há dinheiro ou dívida: conta corrente, digital, carteira, dinheiro, reserva ou cartão |
 | **Fatura** | o ciclo mensal de um cartão; identificada pelo mês de vencimento |
