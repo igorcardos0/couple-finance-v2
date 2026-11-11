@@ -40,6 +40,21 @@ describe('parseBRL', () => {
     (input) => expect(() => parseBRL(input)).toThrow(MoneyParseError),
   );
 
+  test('entrada patológica é rejeitada rápido (sem backtracking explosivo)', () => {
+    const evil = ' '.repeat(20_000) + 'x';
+    const start = performance.now();
+    expect(() => parseBRL(evil)).toThrow(MoneyParseError);
+    expect(() => parseBRL('-' + ' '.repeat(5_000) + 'R$' + ' '.repeat(5_000) + '-x')).toThrow(
+      MoneyParseError,
+    );
+    expect(performance.now() - start).toBeLessThan(50);
+  });
+
+  test('aceita espaços repetidos entre as partes', () => {
+    expect(parseBRL('R$   1.234,56')).toBe(123456);
+    expect(parseBRL('-  R$  10,00')).toBe(-1000);
+  });
+
   test('ida e volta com formatBRL', () => {
     // fc.integer só aceita 32 bits; para valores grandes, bigInt convertido
     const cents = fc.bigInt({ min: -(10n ** 12n), max: 10n ** 12n }).map(Number);

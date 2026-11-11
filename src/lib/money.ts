@@ -38,16 +38,23 @@ export function formatBRL(cents: Cents, options: { signDisplay?: SignDisplay } =
   return formatter(options.signDisplay ?? 'auto').format(cents / 100);
 }
 
-// Sinal (- ou U+2212) antes ou depois de "R$", milhar com "." em grupos de 3, decimal com ",".
-const BRL_PATTERN =
-  /^\s*([-−])?\s*(?:R\$)?\s*([-−])?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?\s*$/;
+/** Nenhum valor legítimo chega perto disso; limitar evita custo com entradas gigantes. */
+const MAX_INPUT_LENGTH = 64;
+
+// Aplicada à entrada já normalizada (sem espaço nas pontas e com espaços internos reduzidos a
+// um só): sinal (- ou U+2212) antes ou depois de "R$", milhar com "." em grupos de 3, decimal
+// com ",". As partes opcionais são separadas por no máximo um espaço, então não há
+// quantificadores sobrepostos e a verificação não sofre backtracking explosivo (ReDoS).
+const BRL_PATTERN = /^([-−])? ?(?:R\$)? ?([-−])? ?(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?$/;
 
 /**
  * Lê um valor em reais no formato brasileiro e devolve centavos.
  * Formatos ambíguos (ex.: "1,234.56", "12,345") são rejeitados, nunca adivinhados.
  */
 export function parseBRL(input: string): Cents {
-  const match = BRL_PATTERN.exec(input);
+  if (input.length > MAX_INPUT_LENGTH) throw new MoneyParseError(input.slice(0, 20) + '…');
+  const normalized = input.trim().replace(/\s+/g, ' ');
+  const match = BRL_PATTERN.exec(normalized);
   if (!match) throw new MoneyParseError(input);
   const [, signBefore, signAfter, integerPart, decimalPart = ''] = match;
   if (signBefore && signAfter) throw new MoneyParseError(input);
