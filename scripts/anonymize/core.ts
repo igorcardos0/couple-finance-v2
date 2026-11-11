@@ -3,16 +3,16 @@ import { createHash } from 'node:crypto';
 /**
  * Anonimização de extratos e faturas para virarem fixtures de teste (spec 6.12 e 11.2).
  * Troca dados pessoais; mantém datas, valores, CNPJs, códigos de banco, finais de cartão,
- * quebras de linha e a estrutura do arquivo.
+ * identificadores de transação (UUID), quebras de linha e a estrutura do arquivo.
  *
- * Ordem (importa): tags do OFX → nomes informados → contrapartes de PIX → CPF, cartão,
- * e-mail e telefone.
+ * Ordem (importa): tags do OFX → nomes informados → contrapartes de PIX/TED → CPF → conta e
+ * agência → CEP → cartão → e-mail → telefone.
  */
 
 export interface AnonymizeOptions {
   /** Nomes completos das pessoas do casal; viram PESSOA 1, PESSOA 2… na ordem dada. */
   names: string[];
-  /** Semente do hash dos FITIDs (a mesma semente gera os mesmos FITIDs entre arquivos). */
+  /** Semente dos pseudônimos (FITID, conta): a mesma semente gera os mesmos valores entre arquivos. */
   seed: string;
 }
 
@@ -25,12 +25,20 @@ export type ReplacementKind =
   | 'fitid'
   | 'email'
   | 'phone'
-  | 'card_number';
+  | 'card_number'
+  | 'cep';
 
 export interface AnonymizeResult {
   output: string;
   counts: Record<ReplacementKind, number>;
 }
+
+/** Estado compartilhado entre chamadas (ex.: itens de um PDF), para TERCEIRO n ser consistente. */
+export interface AnonymizeContext {
+  thirdParties: Map<string, number>;
+}
+
+export const createContext = (): AnonymizeContext => ({ thirdParties: new Map() });
 
 type Counts = Record<ReplacementKind, number>;
 
@@ -44,6 +52,7 @@ const emptyCounts = (): Counts => ({
   email: 0,
   phone: 0,
   card_number: 0,
+  cep: 0,
 });
 
 // ---------- dobra de maiúsculas e acentos, preservando o comprimento ----------
@@ -64,6 +73,10 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function sha256(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}
+
 /** Substitui no texto original os trechos que casam com `pattern` no texto dobrado. */
 function replaceFolded(text: string, pattern: RegExp, replacement: string): [string, number] {
   const folded = fold(text);
@@ -78,13 +91,22 @@ function replaceFolded(text: string, pattern: RegExp, replacement: string): [str
   return [out + text.slice(last), count];
 }
 
-// ---------- regras ----------
+// ---------- tags do OFX ----------
+
+/** Pseudônimo determinístico: mesmo comprimento, dígitos derivados do hash, letras viram X. */
+function pseudonym(value: string, salt: string): string {
+  const hash = sha256(`${salt}:${value.trim()}`);
+  let i = 0;
+  return value
+    .replace(/\d/g, () => String(parseInt(hash[i++ % hash.length]!, 16) % 10))
+    .replace(/[A-Za-z]/g, 'X');
+}
 
 function anonymizeOfxTags(text: string, seed: string, counts: Counts): string {
   return text
     .replace(/(<ACCTID>)([^<\r\n]*)/gi, (_, tag: string, value: string) => {
       counts.account++;
-      return tag + value.replace(/[0-9A-Za-z]/g, '0');
+      return tag + pseudonym(value, `${seed}:acct`);
     })
     .replace(/(<BRANCHID>)([^<\r\n]*)/gi, (_, tag: string, value: string) => {
       counts.branch++;
@@ -92,16 +114,27 @@ function anonymizeOfxTags(text: string, seed: string, counts: Counts): string {
     })
     .replace(/(<FITID>)([^<\r\n]*)/gi, (_, tag: string, value: string) => {
       counts.fitid++;
-      const hash = createHash('sha256').update(`${seed}:${value.trim()}`).digest('hex');
-      return tag + hash.slice(0, 16);
+      return tag + sha256(`${seed}:${value.trim()}`).slice(0, 16);
     });
+}
+
+// ---------- nomes do casal ----------
+
+/** Partículas que não identificam ninguém sozinhas ("PAGAMENTO DOS BOLETOS" fica intacto). */
+const PARTICLES = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'di', 'du', 'del', 'van', 'von']);
+const PARTICLE_ALT = 'de|da|do|das|dos';
+
+function nameTokens(name: string): string[] {
+  return fold(name.normalize('NFC').trim())
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !PARTICLES.has(t));
 }
 
 function replaceNames(text: string, names: string[], counts: Counts): string {
   let out = text;
   names.forEach((name, i) => {
     const label = `PESSOA ${i + 1}`;
-    const full = fold(name.trim()).split(/\s+/).filter(Boolean);
+    const full = fold(name.normalize('NFC').trim()).split(/\s+/).filter(Boolean);
     if (full.length === 0) return;
 
     // 1) nome completo
@@ -110,44 +143,73 @@ function replaceNames(text: string, names: string[], counts: Counts): string {
     [out, n] = replaceFolded(out, fullPattern, label);
     counts.name += n;
 
-    // 2) sequências de palavras da mesma pessoa, com iniciais de uma letra no meio
-    //    ("AGATHA S OLIVEIRA" → PESSOA 1)
-    const tokens = full.filter((t) => t.length >= 3).map(escapeRegExp);
+    // 2) sequências de palavras da mesma pessoa, com iniciais ou partículas no meio
+    //    ("AGATHA S OLIVEIRA", "AGATHA DA SILVA" → PESSOA 1)
+    const tokens = nameTokens(name).map(escapeRegExp);
     if (tokens.length === 0) return;
     const tok = `(?:${tokens.join('|')})`;
-    const runPattern = new RegExp(`\\b${tok}(?:\\s+(?:[a-z]\\s+)*${tok})*\\b`, 'g');
+    const runPattern = new RegExp(
+      `\\b${tok}(?:\\s+(?:(?:[a-z]|${PARTICLE_ALT})\\s+)*${tok})*\\b`,
+      'g',
+    );
     [out, n] = replaceFolded(out, runPattern, label);
     counts.name += n;
   });
   return out;
 }
 
-const WORD = String.raw`(?:[\p{L}]+|\d+)`;
+// ---------- contrapartes de PIX / TED / transferência ----------
+
+const KEYWORDS = String.raw`(?:pix(?: (?:enviado|recebido))?|ted(?: (?:enviada|recebida))?|doc(?: (?:enviado|recebido))?|transfer[eê]ncia(?: (?:enviada|recebida))?(?: pelo pix)?)`;
+const SEPARATOR = String.raw`(?:\s*[-:]\s*|\s+(?:para|de)\s+)`;
+// Palavra de nome: letras com apóstrofo, hífen ou ponto (D'AVILA, SOUZA-LIMA, J.) ou número.
+const WORD = String.raw`(?:\p{L}[\p{L}'’.\-]*|\d+)`;
+const SEGMENT = String.raw`${WORD}(?: ${WORD}){0,8}`;
+
 const THIRD_PARTY = new RegExp(
-  String.raw`(\b(?:pix(?: (?:enviado|recebido))?|transfer[eê]ncia(?: (?:enviada|recebida))?(?: pelo pix)?)(?:\s*[-:]\s*|\s+(?:para|de)\s+))` +
-    String.raw`(${WORD}(?: ${WORD}){1,6})` +
-    String.raw`(?= - |\s*$|\s*[;,"<])`,
+  String.raw`(\b${KEYWORDS}${SEPARATOR})(${SEGMENT})(?= - |\s*$|\s*[;,"<])`,
   'gimu',
 );
 
-function replaceThirdParties(text: string, counts: Counts): string {
-  const ids = new Map<string, number>();
+/** Termina com "Pix enviado para", "TED -" etc. (o nome vem no pedaço seguinte, comum em PDF). */
+export const ENDS_WITH_TRANSFER_KEYWORD = new RegExp(
+  String.raw`\b${KEYWORDS}(?:\s+(?:para|de)|\s*[-:])?\s*$`,
+  'iu',
+);
+
+const LOOKS_LIKE_NAME = new RegExp(String.raw`^${SEGMENT}$`, 'u');
+
+function isAlreadyReplaced(segment: string): boolean {
+  return segment.startsWith('PESSOA ') || segment.startsWith('TERCEIRO ');
+}
+
+/** Devolve "TERCEIRO n" para um trecho com cara de nome de pessoa, ou null. */
+export function thirdPartyLabel(segment: string, ctx: AnonymizeContext): string | null {
+  const trimmed = segment.trim();
+  if (!LOOKS_LIKE_NAME.test(trimmed) || isAlreadyReplaced(trimmed)) return null;
+  if (!/\p{L}{2,}/u.test(trimmed)) return null;
+  const key = fold(trimmed);
+  let id = ctx.thirdParties.get(key);
+  if (id === undefined) {
+    id = ctx.thirdParties.size + 1;
+    ctx.thirdParties.set(key, id);
+  }
+  return `TERCEIRO ${id}`;
+}
+
+function replaceThirdParties(text: string, ctx: AnonymizeContext, counts: Counts): string {
   return text.replace(THIRD_PARTY, (match, prefix: string, segment: string) => {
-    if (/^PESSOA \d+$/.test(segment) || segment.startsWith('PESSOA ')) return match;
-    // Só nomes: um trecho sem letras (ex.: números) não é contraparte.
-    if (!/\p{L}{2,}/u.test(segment)) return match;
-    const key = fold(segment);
-    let id = ids.get(key);
-    if (id === undefined) {
-      id = ids.size + 1;
-      ids.set(key, id);
-    }
+    const label = thirdPartyLabel(segment, ctx);
+    if (!label) return match;
     counts.third_party++;
-    return `${prefix}TERCEIRO ${id}`;
+    return prefix + label;
   });
 }
 
+// ---------- padrões (CPF, conta, CEP, cartão, e-mail, telefone) ----------
+
 const zeroDigits = (s: string) => s.replace(/\d/g, '0');
+const hasNonZeroDigit = (s: string) => /[1-9]/.test(s);
 
 function isValidCpf(digits: string): boolean {
   if (!/^\d{11}$/.test(digits) || /^(\d)\1{10}$/.test(digits)) return false;
@@ -161,12 +223,27 @@ function isValidCpf(digits: string): boolean {
   return true;
 }
 
-const CPF_FORMATTED = /(?:\d{3}|[•*]{3})\.(?:\d{3}|[•*]{3})\.(?:\d{3}|[•*]{3})-(?:\d{2}|[•*]{2})/g;
+const MASK = '[•*xX]';
+const CPF_FORMATTED = new RegExp(
+  String.raw`(?:\d{3}|${MASK}{3})\.(?:\d{3}|${MASK}{3})\.(?:\d{3}|${MASK}{3})-(?:\d{2}|${MASK}{2})`,
+  'g',
+);
+const CPF_MASKED_PLAIN = new RegExp(
+  String.raw`(?<![\w•*])${MASK}{3}\d{6}${MASK}{2}(?![\w•*])`,
+  'g',
+);
 const CPF_BARE = /(?<!\d)\d{11}(?!\d)/g;
-const CARD_GROUPED = /(?<!\d)\d{4}(?:[ -]\d{4}){2,3}(?!\d)/g;
-const CARD_PLAIN = /(?<!\d)\d{16}(?!\d)/g;
+const ACCOUNT_LABEL = /(\b(?:conta(?: corrente)?|c\/c)\s*[:;]?\s*)(\d[\d.]{3,}(?:-[\dxX])?)/giu;
+const BRANCH_LABEL = /(\b(?:ag[eê]ncia|ag\.)\s*[:;]?\s*)(\d{1,5}(?:-\d)?)(?!\d)/giu;
+const CEP = /(?<!\d)\d{5}-\d{3}(?!\d)/g;
+// Só 4-4-4-4 ou 16 dígitos corridos, fora de UUIDs (o "Identificador" do Nubank é a chave
+// de deduplicação e não pode ser tocado).
+const CARD_GROUPED = /(?<![\w-])\d{4}(?:[ -]\d{4}){3}(?![\w-])/g;
+const CARD_PLAIN = /(?<![\w-])\d{16}(?![\w-])/g;
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
-const PHONE = /(?<!\d)\(?\d{2}\)?\s?9\d{4}-\d{4}(?!\d)/g;
+const PHONE_MOBILE = /(?<![\w-])(?:\+55\s?)?(?:\([1-9]{2}\)|[1-9]{2})\s?9\d{4}-?\d{4}(?![\w-])/g;
+const PHONE_LANDLINE =
+  /(?<![\w-])(?:\+55\s?)?(?:\([1-9]{2}\)|[1-9]{2})\s?[2-5]\d{3}-\d{4}(?![\w-])/g;
 
 function maskCard(card: string): string {
   const digitCount = card.replace(/\D/g, '').length;
@@ -177,12 +254,28 @@ function maskCard(card: string): string {
 function replacePatterns(text: string, counts: Counts): string {
   return text
     .replace(CPF_FORMATTED, (m) => {
-      if (/[1-9]/.test(m)) counts.cpf++;
+      if (hasNonZeroDigit(m)) counts.cpf++;
+      return zeroDigits(m);
+    })
+    .replace(CPF_MASKED_PLAIN, (m) => {
+      if (hasNonZeroDigit(m)) counts.cpf++;
       return zeroDigits(m);
     })
     .replace(CPF_BARE, (m) => {
       if (!isValidCpf(m)) return m;
       counts.cpf++;
+      return zeroDigits(m);
+    })
+    .replace(ACCOUNT_LABEL, (_, label: string, number: string) => {
+      if (hasNonZeroDigit(number)) counts.account++;
+      return label + zeroDigits(number);
+    })
+    .replace(BRANCH_LABEL, (_, label: string, number: string) => {
+      if (hasNonZeroDigit(number)) counts.branch++;
+      return label + zeroDigits(number);
+    })
+    .replace(CEP, (m) => {
+      if (hasNonZeroDigit(m)) counts.cep++;
       return zeroDigits(m);
     })
     .replace(CARD_GROUPED, (m) => {
@@ -198,37 +291,58 @@ function replacePatterns(text: string, counts: Counts): string {
       counts.email++;
       return 'pessoa@example.com';
     })
-    .replace(PHONE, (m) => {
-      if (!/[1-9]/.test(m.replace(/^\(?\d{2}\)?/, ''))) return m;
+    .replace(PHONE_MOBILE, () => {
       counts.phone++;
       return '(00) 00000-0000';
+    })
+    .replace(PHONE_LANDLINE, () => {
+      counts.phone++;
+      return '(00) 0000-0000';
     });
 }
+
+// ---------- API ----------
 
 export function anonymizeText(
   input: string,
   format: 'ofx' | 'csv' | 'txt',
   opts: AnonymizeOptions,
+  ctx: AnonymizeContext = createContext(),
 ): AnonymizeResult {
   const counts = emptyCounts();
-  let text = input;
+  // NFC: texto em NFD (comum em PDF) não casaria nomes acentuados
+  let text = input.normalize('NFC');
   if (format === 'ofx') text = anonymizeOfxTags(text, opts.seed, counts);
   text = replaceNames(text, opts.names, counts);
-  text = replaceThirdParties(text, counts);
+  text = replaceThirdParties(text, ctx, counts);
   text = replacePatterns(text, counts);
   return { output: text, counts };
 }
 
-/** Procura dados pessoais que tenham sobrado (CPF, e-mail, telefone). Zeros não contam. */
-export function findSuspects(text: string): string[] {
-  const suspects: string[] = [];
-  for (const m of text.matchAll(CPF_FORMATTED)) if (/[1-9]/.test(m[0])) suspects.push(m[0]);
-  for (const m of text.matchAll(CPF_BARE)) if (isValidCpf(m[0])) suspects.push(m[0]);
+/**
+ * Procura dados pessoais que tenham sobrado: CPF, conta, CEP, e-mail, telefone e, se
+ * informados, os próprios nomes do casal. Valores zerados não contam.
+ */
+export function findSuspects(text: string, names: string[] = []): string[] {
+  const suspects = new Set<string>();
+  const add = (s: string) => suspects.add(s);
+  for (const m of text.matchAll(CPF_FORMATTED)) if (hasNonZeroDigit(m[0])) add(m[0]);
+  for (const m of text.matchAll(CPF_MASKED_PLAIN)) if (hasNonZeroDigit(m[0])) add(m[0]);
+  for (const m of text.matchAll(CPF_BARE)) if (isValidCpf(m[0])) add(m[0]);
+  for (const m of text.matchAll(ACCOUNT_LABEL)) if (hasNonZeroDigit(m[2]!)) add(m[0].trim());
+  for (const m of text.matchAll(CEP)) if (hasNonZeroDigit(m[0])) add(m[0]);
   for (const m of text.matchAll(EMAIL)) {
-    if (m[0].toLowerCase() !== 'pessoa@example.com') suspects.push(m[0]);
+    if (m[0].toLowerCase() !== 'pessoa@example.com') add(m[0]);
   }
-  for (const m of text.matchAll(PHONE)) {
-    if (/[1-9]/.test(m[0].replace(/^\(?\d{2}\)?/, ''))) suspects.push(m[0]);
+  for (const m of text.matchAll(PHONE_MOBILE)) add(m[0]);
+  for (const m of text.matchAll(PHONE_LANDLINE)) add(m[0]);
+
+  const normalized = text.normalize('NFC');
+  const folded = fold(normalized);
+  for (const token of names.flatMap(nameTokens)) {
+    for (const m of folded.matchAll(new RegExp(`\\b${escapeRegExp(token)}\\b`, 'g'))) {
+      add(normalized.slice(m.index, m.index + m[0].length));
+    }
   }
-  return suspects;
+  return [...suspects];
 }

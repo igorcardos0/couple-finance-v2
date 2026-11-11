@@ -50,11 +50,52 @@ export function bankingHolidays(year: number): CivilDate[] {
   return [...nationalHolidays(year), ...extra].sort();
 }
 
+/** Consulta de feriados usada pelo cálculo de dias úteis. */
+export interface HolidayLookup {
+  has(date: CivilDate): boolean;
+}
+
+type Calendar = 'national' | 'banking';
+
+const sourceFor = (calendar: Calendar) =>
+  calendar === 'banking' ? bankingHolidays : nationalHolidays;
+const yearOf = (date: CivilDate) => Number(date.slice(0, 4));
+
+/**
+ * Feriados de anos fixos. Consultar uma data de outro ano lança erro (em vez de tratá-la
+ * como dia útil em silêncio). Para jobs que olham meses à frente, use `holidayCalendar`.
+ */
 export function holidaySet(
   years: number[],
-  calendar: 'national' | 'banking',
+  calendar: Calendar,
   extra: CivilDate[] = [],
-): ReadonlySet<CivilDate> {
-  const source = calendar === 'banking' ? bankingHolidays : nationalHolidays;
-  return new Set([...years.flatMap((y) => source(y)), ...extra]);
+): HolidayLookup {
+  const covered = new Set(years);
+  const dates = new Set([...years.flatMap((y) => sourceFor(calendar)(y)), ...extra]);
+  return {
+    has(date) {
+      if (!covered.has(yearOf(date))) {
+        throw new RangeError(`Feriados de ${yearOf(date)} não carregados (use holidayCalendar)`);
+      }
+      return dates.has(date);
+    },
+  };
+}
+
+/** Feriados de qualquer ano, calculados sob demanda (e guardados por ano). */
+export function holidayCalendar(calendar: Calendar, extra: CivilDate[] = []): HolidayLookup {
+  const extras = new Set(extra);
+  const byYear = new Map<number, Set<CivilDate>>();
+  return {
+    has(date) {
+      if (extras.has(date)) return true;
+      const year = yearOf(date);
+      let dates = byYear.get(year);
+      if (!dates) {
+        dates = new Set(sourceFor(calendar)(year));
+        byYear.set(year, dates);
+      }
+      return dates.has(date);
+    },
+  };
 }

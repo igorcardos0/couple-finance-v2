@@ -107,14 +107,14 @@ export async function main(argv: string[], io: CliIO = defaultIO()): Promise<num
   if (kind === 'pdf') {
     const items = await readPdf(bytes, io);
     if (args.check) {
-      const suspects = findSuspects(items.map((i) => i.str).join('\n'));
+      const suspects = findSuspects(items.map((i) => i.str).join('\n'), args.names);
       report(io, {}, suspects);
       return suspects.length > 0 ? 1 : 0;
     }
     const { items: anon, counts } = anonymizePdfItems(items, args);
     const out = args.out ?? defaultOutput(args.file, kind);
     await io.writeFile(out, new TextEncoder().encode(JSON.stringify(anon, null, 2) + '\n'));
-    const suspects = findSuspects(anon.map((i) => i.str).join('\n'));
+    const suspects = findSuspects(anon.map((i) => i.str).join('\n'), args.names);
     io.stdout(`Gravado: ${out}`);
     report(io, counts, suspects);
     return suspects.length > 0 ? 1 : 0;
@@ -123,14 +123,14 @@ export async function main(argv: string[], io: CliIO = defaultIO()): Promise<num
   const { text, encoding } = decodeBytes(bytes);
   const textKind = detectKind(args.file, bytes, text) as Exclude<Kind, 'pdf'>;
   if (args.check) {
-    const suspects = findSuspects(text);
+    const suspects = findSuspects(text, args.names);
     report(io, {}, suspects);
     return suspects.length > 0 ? 1 : 0;
   }
   const { output, counts } = anonymizeText(text, textKind, args);
   const out = args.out ?? defaultOutput(args.file, textKind);
   await io.writeFile(out, encodeText(output, encoding));
-  const suspects = findSuspects(output);
+  const suspects = findSuspects(output, args.names);
   io.stdout(`Gravado: ${out} (${encoding})`);
   report(io, counts, suspects);
   return suspects.length > 0 ? 1 : 0;

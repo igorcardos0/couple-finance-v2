@@ -49,3 +49,5 @@ Os importadores são testados com arquivos reais **anonimizados**. Os originais 
 
 3. **Abra o arquivo gerado e confira** antes de enviar: o script avisa (código de saída 1) se sobrar algo com cara de CPF, e-mail ou telefone, mas nome de terceiro fora de um PIX pode passar.
 4. Para só verificar um arquivo: `pnpm anonymize <arquivo> --check`.
+
+**Limitações conhecidas:** endereços (rua e número) e nomes de terceiros fora de PIX/TED/transferência não são detectados automaticamente. Confira esses trechos à mão antes de enviar.

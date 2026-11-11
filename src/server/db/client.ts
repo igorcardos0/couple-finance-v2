@@ -8,8 +8,18 @@ const globalForDb = globalThis as unknown as { couplePool?: Pool; coupleDb?: Nod
 /** Conexão compartilhada com o Postgres (sem schema: só o query builder no estilo SQL). */
 export function getDb(): NodePgDatabase {
   if (!globalForDb.coupleDb) {
-    globalForDb.couplePool = new Pool({ connectionString: getEnv().DATABASE_URL, max: 10 });
-    globalForDb.coupleDb = drizzle(globalForDb.couplePool);
+    const pool = new Pool({
+      connectionString: getEnv().DATABASE_URL,
+      max: 10,
+      connectionTimeoutMillis: 5_000,
+    });
+    // Sem este listener, um erro em conexão ociosa (ex.: Postgres reiniciando) derruba o
+    // processo. Com ele, o pool descarta a conexão e o /api/health passa a responder 503.
+    pool.on('error', (error) => {
+      console.error('[db] erro em conexão ociosa do pool:', error.message);
+    });
+    globalForDb.couplePool = pool;
+    globalForDb.coupleDb = drizzle(pool);
   }
   return globalForDb.coupleDb;
 }

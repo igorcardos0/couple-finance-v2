@@ -1,7 +1,9 @@
 import { addDays, type CivilDate, dayOfWeek, lastDayOfMonth, monthOf } from './dates';
+import type { HolidayLookup } from './holidays';
 
 export interface BusinessDayOptions {
-  holidays: ReadonlySet<CivilDate>;
+  /** `holidayCalendar(...)` para qualquer ano; `holidaySet(...)` para anos fixos. */
+  holidays: HolidayLookup;
   /** Na contagem do prazo de salário (CLT), o sábado conta como dia útil. */
   saturdayIsBusinessDay?: boolean;
 }

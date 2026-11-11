@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.ofx binary
 *.pdf binary
+# Fixtures e CSVs mantêm as quebras de linha originais dos bancos (CRLF incluso)
+*.csv -text
+tests/fixtures/** -text

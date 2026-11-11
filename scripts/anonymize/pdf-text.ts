@@ -1,5 +1,12 @@
 import { getDocumentProxy } from 'unpdf';
-import { type AnonymizeOptions, anonymizeText, type ReplacementKind } from './core';
+import {
+  type AnonymizeOptions,
+  anonymizeText,
+  createContext,
+  ENDS_WITH_TRANSFER_KEYWORD,
+  type ReplacementKind,
+  thirdPartyLabel,
+} from './core';
 
 /** Um pedaço de texto do PDF com a posição na página (os parsers de fatura usam a posição). */
 export interface PdfTextItem {
@@ -33,18 +40,34 @@ export async function extractPdfTextItems(
   return items;
 }
 
-/** Anonimiza cada pedaço de texto do PDF, mantendo página e posição. */
+/**
+ * Anonimiza cada pedaço de texto do PDF, mantendo página e posição.
+ * - TERCEIRO n é consistente no documento inteiro (contexto compartilhado);
+ * - um pedaço que vem logo depois de "Pix enviado para", "TED -" etc. e tem cara de nome é
+ *   tratado como contraparte (no PDF o nome costuma ser um pedaço separado).
+ */
 export function anonymizePdfItems(
   items: PdfTextItem[],
   opts: AnonymizeOptions,
 ): { items: PdfTextItem[]; counts: Record<ReplacementKind, number> } {
+  const ctx = createContext();
   const total = {} as Record<ReplacementKind, number>;
+  let previous: PdfTextItem | undefined;
   const out = items.map((item) => {
-    const { output, counts } = anonymizeText(item.str, 'txt', opts);
+    const { output, counts } = anonymizeText(item.str, 'txt', opts, ctx);
     for (const [kind, n] of Object.entries(counts) as [ReplacementKind, number][]) {
       total[kind] = (total[kind] ?? 0) + n;
     }
-    return { ...item, str: output };
+    let str = output;
+    if (previous?.page === item.page && ENDS_WITH_TRANSFER_KEYWORD.test(previous.str)) {
+      const label = thirdPartyLabel(output, ctx);
+      if (label) {
+        str = label;
+        total.third_party = (total.third_party ?? 0) + 1;
+      }
+    }
+    previous = item;
+    return { ...item, str };
   });
   return { items: out, counts: total };
 }
