@@ -17,7 +17,8 @@
     "db:up": "docker compose -f docker/compose.dev.yml up -d --wait",
     "db:down": "docker compose -f docker/compose.dev.yml down",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "anonymize": "tsx scripts/anonymize/cli.ts"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",
@@ -50,11 +51,15 @@
     "eslint-config-next": "16.4.6",
     "eslint-config-prettier": "^10.1.8",
     "fast-check": "^4.10.2",
+    "iconv-lite": "^0.7.3",
+    "pdf-lib": "^1.17.1",
     "prettier": "^3.9.10",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "tailwindcss": "4.3.3",
     "testcontainers": "^12.2.1",
+    "tsx": "^4.23.15",
     "typescript": "^5",
+    "unpdf": "^2.1.0",
     "vite-tsconfig-paths": "^6.1.1",
     "vitest": "^5.1.0"
   },
