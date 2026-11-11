@@ -1,0 +1,24 @@
+# Postgres local SÓ para desenvolvimento. As credenciais abaixo não são segredo:
+# o banco só escuta em 127.0.0.1 e não guarda dados reais.
+name: couple-finance-dev
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: couple
+      POSTGRES_PASSWORD: couple_dev
+      POSTGRES_DB: couple_finance
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      # A imagem 18 guarda os dados sob /var/lib/postgresql/18/...: o volume vai na pasta-mãe.
+      - pgdata-dev:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U couple -d couple_finance']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata-dev:

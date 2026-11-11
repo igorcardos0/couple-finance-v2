@@ -1,3 +1,9 @@
+# Scripts de instalação: só o que é necessário e de fonte oficial.
 allowBuilds:
+  esbuild: true
   sharp: false
   unrs-resolver: false
+  # Dependências opcionais do cliente Docker do Testcontainers; funcionam sem compilar.
+  cpu-features: false
+  ssh2: false
+  protobufjs: false
